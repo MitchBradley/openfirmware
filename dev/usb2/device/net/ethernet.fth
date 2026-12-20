@@ -68,22 +68,34 @@ external
 
 : even  ( n -- n' )  1+ -2 and  ;
 
+\ We got out of sync, so discard the rest of the buffer, and return a
+\ zero length packet.
+: discard-buffer  ( data-adr length -- data-adr 0 )
+   drop 0  0 to residue  0 to pkt-adr
+;
+
 \ The data format is:
 \  length.leword  ~length.leword  data  [ pad-to-even ]
+\ A frame can be split between two USB transfers.  Such frames are
+\ discarded, not reassembled, and TCP sends them again.
 : extract-packet  ( -- data-adr len )
-   residue 4 <  if  ." Short residue from USB Ethernet" cr stop-mac  abort  then
+   \ Too short for a header.  This used to stop the MAC and abort, which
+   \ left the driver open with residue nonzero, so that every later read
+   \ aborted the same way until the laptop was power cycled.
+   residue 4 <  if  pkt-adr 0 discard-buffer exit  then
 
    pkt-adr dup 4 +  swap >r
    r@ c@     r@ 1+  c@ bwjoin   ( data-adr length )
    r@ 2+ c@  r> 3 + c@ bwjoin   ( data-adr length ~length )
    over + h# ffff <>  if        ( data-adr length )
       \ ." Bad length in USB Ethernet" cr
-      \ We got out of sync so we must discard the entire buffer
-      \ Return  data-adr 0
-      drop 0
-      0 to residue  0 to pkt-adr
-      exit
+      discard-buffer exit
    then                           ( data-adr length )
+
+   \ The frame runs past the end of the data received, so it was cut
+   \ short.  Without this check, residue went negative.
+   dup even 4 +  residue >  if  discard-buffer exit  then
+
    2dup even                      ( data-adr length data-adr padded-len )
    tuck +  to pkt-adr             ( data-adr length padded-len )
    residue swap - 4 - to residue  ( data-adr actual )

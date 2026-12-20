@@ -508,6 +508,12 @@ h# 8000 constant /copybuf
    " size" 3 pick $call-method drop    ( in-ih out-ih input-file-size )
    begin  ?dup  while                  ( in-ih out-ih #remaining )
       r@  /copybuf " read" 6 pick $call-method  ( i o #remaining #read )
+      \ A failed read, such as a dropped network connection, used to
+      \ make #remaining grow, so the loop never ended.
+      dup 0<=  if                      ( i o #remaining #read )
+         2drop  close-dev close-dev  r> /copybuf free-mem
+         true abort" Read error while copying"
+      then                             ( i o #remaining #read )
       tuck -  r@ rot                   ( i o #remaining' adr #read )
       " write" 5 pick $call-method     ( i o #remaining' #written )
       drop                             ( i o #remaining' )
@@ -566,8 +572,13 @@ internal
 : $copy1  ( path$1 path$2 -- )
    2swap $open-canonical-file -rot          ( ih path$2 )
    2dup ?delete-file if                     ( ih path$2 )
-      $create-file                          ( ih out-ih )
+      ['] $create-file catch  ?dup  if      ( ih x x error )
+         >r 2drop close-dev r> throw        ( )
+      then                                  ( ih out-ih )
       (fcopy)
+   else                                     ( ih path$2 )
+      \ Declined: close the source, and leave nothing on the stack
+      2drop close-dev                       ( )
    then
 ;
 d# 128 buffer: source$
